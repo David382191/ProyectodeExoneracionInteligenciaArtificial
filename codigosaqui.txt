@@ -1,0 +1,5 @@
+pip install tensorflow opencv-python streamlit pandas matplotlib seaborn sqlite3
+
+python -m pip install pycryptodome
+
+python -m pip install tensorflow opencv-python streamlit pandas matplotlib seaborn sqlite3
