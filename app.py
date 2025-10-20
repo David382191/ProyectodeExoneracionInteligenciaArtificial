@@ -1,52 +1,46 @@
 
 import streamlit as st
-from database import init_db, insert_prediction
+import os
+import numpy as np
 import tensorflow as tf
-import cv2
-import pandas as pd
-from datetime import datetime
-import matplotlib.pyplot as plt
-import seaborn as sns
+import random
 
-init_db()
+@st.cache_data
+def cargar_modelo():
+    model_path = "model/keras_model.h5"
+    labels_path = "model/labels.txt"
 
-st.title("Reconocimiento de Personas en Tiempo Real")
+    # cargar labels (si existen)
+    if os.path.exists(labels_path):
+        with open(labels_path, "r", encoding="utf-8") as f:
+            labels = [line.strip() for line in f.readlines() if line.strip()]
+        if not labels:
+            labels = ["Persona_A", "Persona_B"]
+    else:
+        labels = ["Persona_A", "Persona_B"]
 
-menu = ["En Vivo", "Administración", "Analítica"]
-choice = st.sidebar.selectbox("Menú", menu)
+    # si existe el modelo, cargarlo
+    if os.path.exists(model_path):
+        try:
+            model = tf.keras.models.load_model(model_path, compile=False)
+            st.info("Modelo cargado desde model/keras_model.h5")
+            return model, labels
+        except Exception as e:
+            st.error(f"No se pudo cargar model/keras_model.h5: {e}")
+            # caemos al modelo dummy abajo
 
-# Cargar modelo
-model = tf.keras.models.load_model("modelo_teachable.h5")
+    # Modelo dummy: objeto con método predict que devuelve probabilidades
+    class DummyModel:
+        def __init__(self, n_classes):
+            self.n = n_classes
+        def predict(self, x):
+            # devuelve un array de shape (batch, n) con probabilidades
+            batch = x.shape[0] if hasattr(x, "shape") else 1
+            # Probabilidades uniformes (o aleatorias)
+            probs = np.random.rand(batch, self.n).astype(np.float32)
+            probs = probs / probs.sum(axis=1, keepdims=True)
+            return probs
 
-labels = ["Persona1", "Persona2"]  # cambiar según tu modelo
-
-# -------------------- SECCIÓN EN VIVO --------------------
-if choice == "En Vivo":
-    st.subheader("Cámara en tiempo real")
-    run = st.checkbox("Iniciar cámara")
-
-    if run:
-        cap = cv2.VideoCapture(0)
-        while run:
-            ret, frame = cap.read()
-            if not ret:
-                st.warning("No se pudo capturar la cámara")
-                break
-
-            # Convertir y redimensionar
-            img = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            img_resized = cv2.resize(img, (224,224)) / 255.0
-            img_input = img_resized.reshape(1,224,224,3)
-
-            pred = model.predict(img_input)
-            conf = pred.max()
-            label = labels[pred.argmax()]
-
-            # Mostrar
-            st.image(img)
-            st.write(f"Predicción: {label} | Confianza: {conf:.2f}")
-
-            # Registrar en DB
-            insert_prediction(datetime.now(), "cámara", label, float(conf))
-            
-        cap.release()
+    st.warning("Usando modelo DUMMY porque no se encontró model/keras_model.h5")
+    dummy = DummyModel(len(labels))
+    return dummy, labels

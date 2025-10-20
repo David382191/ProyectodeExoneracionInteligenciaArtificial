@@ -3,3 +3,196 @@ pip install tensorflow opencv-python streamlit pandas matplotlib seaborn sqlite3
 python -m pip install pycryptodome
 
 python -m pip install tensorflow opencv-python streamlit pandas matplotlib seaborn sqlite3
+
+Okey, perro.
+python -m pip install matplotlib
+python -m pip install tensorflow
+pip install tensorflow
+
+
+_pycache_
+appy.py
+database.py 
+
+
+
+
+
+import streamlit as st
+import sqlite3
+import pandas as pd
+import matplotlib.pyplot as plt
+import io
+from datetime import datetime
+import tensorflow as tf
+from PIL import Image
+import numpy as np
+
+# ==============================
+# 🔸 CONFIGURACIÓN INICIAL
+# ==============================
+st.set_page_config(page_title="Reconocimiento Facial", layout="wide")
+
+# Conexión a la base de datos SQLite
+conn = sqlite3.connect("predicciones.db")
+c = conn.cursor()
+
+# Crear tabla si no existe
+c.execute("""
+CREATE TABLE IF NOT EXISTS predicciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha_hora TEXT,
+    fuente TEXT,
+    etiqueta TEXT,
+    confianza REAL
+)
+""")
+conn.commit()
+
+# ==============================
+# 🔸 CARGAR MODELO TEACHABLE MACHINE
+# ==============================
+@st.cache_resource
+def cargar_modelo():
+    model = tf.keras.models.load_model("model/keras_model.h5", compile=False)
+    return model
+
+@st.cache_resource
+def cargar_labels():
+    with open("model/labels.txt", "r") as f:
+        labels = [line.strip() for line in f.readlines()]
+    return labels
+
+modelo = cargar_modelo()
+labels = cargar_labels()
+
+# ==============================
+# 🔸 MENÚ LATERAL
+# ==============================
+st.sidebar.title("Menú de Navegación")
+opcion = st.sidebar.radio("Selecciona una sección:", ["En vivo", "Administración", "Analítica"])
+
+# ==============================
+# 📸 SECCIÓN: EN VIVO
+# ==============================
+if opcion == "En vivo":
+    st.title("📸 Clasificación en tiempo real")
+
+    fuente = st.radio("Selecciona fuente de imagen:", ["Cámara", "Subir imagen"])
+
+    if fuente == "Cámara":
+        imagen = st.camera_input("Toma una foto")
+    else:
+        imagen = st.file_uploader("Sube una imagen", type=["jpg", "jpeg", "png"])
+
+    if imagen is not None:
+        img = Image.open(imagen).convert("RGB")
+        img = img.resize((224, 224))  # tamaño requerido por Teachable Machine
+        img_array = np.asarray(img) / 255.0
+        img_array = np.expand_dims(img_array, axis=0)
+
+        pred = modelo.predict(img_array)
+        conf = float(np.max(pred))
+        etiqueta = labels[np.argmax(pred)]
+
+        st.success(f"✅ Persona reconocida: {etiqueta} (Confianza: {conf:.2f})")
+
+        # Guardar predicción en BD
+        c.execute("INSERT INTO predicciones (fecha_hora, fuente, etiqueta, confianza) VALUES (?, ?, ?, ?)",
+                  (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), fuente, etiqueta, conf))
+        conn.commit()
+
+# ==============================
+# 🧑‍💼 SECCIÓN: ADMINISTRACIÓN
+# ==============================
+elif opcion == "Administración":
+    st.title("🧑‍💼 Administración de Personas")
+    st.write("Aquí puedes registrar y administrar a las personas reconocidas.")
+
+    # Crear tabla si no existe
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS personas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        nombre TEXT,
+        correo TEXT,
+        rol TEXT,
+        umbral REAL,
+        notas TEXT
+    )
+    """)
+    conn.commit()
+
+    # Formulario para agregar persona
+    with st.form("form_persona"):
+        nombre = st.text_input("Nombre")
+        correo = st.text_input("Correo")
+        rol = st.text_input("Rol")
+        umbral = st.slider("Umbral de confianza", 0.0, 1.0, 0.7)
+        notas = st.text_area("Notas")
+        submitted = st.form_submit_button("Agregar")
+
+        if submitted and nombre:
+            c.execute("INSERT INTO personas (nombre, correo, rol, umbral, notas) VALUES (?, ?, ?, ?, ?)",
+                      (nombre, correo, rol, umbral, notas))
+            conn.commit()
+            st.success("Persona agregada correctamente ✅")
+
+    # Mostrar registros
+    st.subheader("Personas registradas")
+    personas_df = pd.read_sql("SELECT * FROM personas", conn)
+    st.dataframe(personas_df)
+
+# ==============================
+# 📊 SECCIÓN: ANALÍTICA
+# ==============================
+elif opcion == "Analítica":
+    st.title("📊 Panel Analítico")
+    st.write("Estadísticas sobre las predicciones registradas")
+
+    df = pd.read_sql("SELECT * FROM predicciones", conn)
+
+    if df.empty:
+        st.warning("No hay predicciones registradas aún.")
+    else:
+        # Gráfico 1: Conteo por etiqueta
+        st.subheader("📌 Conteo de predicciones por etiqueta")
+        conteo = df["etiqueta"].value_counts()
+        fig1, ax1 = plt.subplots()
+        conteo.plot(kind="bar", ax=ax1)
+        st.pyplot(fig1)
+
+        # Gráfico 2: Promedio de confianza por etiqueta
+        st.subheader("📈 Promedio de confianza")
+        conf_prom = df.groupby("etiqueta")["confianza"].mean()
+        fig2, ax2 = plt.subplots()
+        conf_prom.plot(kind="bar", color="green", ax=ax2)
+        st.pyplot(fig2)
+
+        # Exportar CSV
+        st.subheader("📤 Exportar datos")
+        csv = df.to_csv(index=False).encode("utf-8")
+        st.download_button("Descargar CSV", csv, "predicciones.csv", "text/csv")
+
+        # Exportar gráficas como ZIP (opcional)
+        buffer1 = io.BytesIO()
+        fig1.savefig(buffer1, format="png")
+        buffer1.seek(0)
+
+        buffer2 = io.BytesIO()
+        fig2.savefig(buffer2, format="png")
+        buffer2.seek(0)
+
+        # Puedes empaquetar ambas imágenes en un zip si quieres
+        import zipfile
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w") as zf:
+            zf.writestr("grafico1.png", buffer1.getvalue())
+            zf.writestr("grafico2.png", buffer2.getvalue())
+        zip_buffer.seek(0)
+
+        st.download_button(
+            "Descargar gráficas (ZIP)",
+            data=zip_buffer,
+            file_name="graficas.zip",
+            mime="application/zip"
+        )
